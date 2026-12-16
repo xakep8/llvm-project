@@ -4,11 +4,14 @@
 // RUN: FileCheck --input-file=%t-amd.ll %s -DAS=4
 // RUN: %clang_cc1 -std=c++17 -triple spirv64-intel -fcxx-exceptions -fexceptions -fclangir -emit-llvm %s -o %t-intel-cir.ll
 // RUN: FileCheck --input-file=%t-intel-cir.ll %s -DAS=9
+// RUN: %clang_cc1 -std=c++17 -triple spirv64-intel -fcxx-exceptions -fexceptions -emit-llvm %s -o %t-intel.ll
+// RUN: FileCheck --input-file=%t-intel.ll %s -DAS=9
 // RUN: %clang_cc1 -std=c++17 -triple avr -fcxx-exceptions -fexceptions -fclangir -emit-llvm %s -o %t-avr-cir.ll
 // RUN: FileCheck --input-file=%t-avr-cir.ll %s -DAS=1
+// RUN: %clang_cc1 -std=c++17 -triple avr -fcxx-exceptions -fexceptions -emit-llvm %s -o %t-avr.ll
+// RUN: FileCheck --input-file=%t-avr.ll %s -DAS=1
 
 // The destructor pointer passed to __cxa_throw uses the program address space.
-// Classic codegen uses the default address space, which matches only on AMD.
 
 struct X {
   ~X();

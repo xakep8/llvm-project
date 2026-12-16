@@ -64,6 +64,21 @@ def CIRSimplify : Pass<"cir-simplify"> {
   let dependentDialects = ["cir::CIRDialect"];
 }
 
+def CIRCheckReachableThrows
+    : Pass<"cir-check-reachable-throws", "mlir::ModuleOp"> {
+  let summary = "Report throws reachable from AMDGPU kernels";
+  let description = [{
+    Starting from functions with the AMDGPU kernel calling convention, follow
+    direct calls, aliases, and function pointers and report every reachable
+    `cir.throw` or `cir.try_throw`.
+
+    This pass is an experiment for checking HIPStdPar exception reachability
+    while exception operations are still represented in CIR.
+  }];
+  let constructor = "mlir::createCIRCheckReachableThrowsPass()";
+  let dependentDialects = ["cir::CIRDialect"];
+}
+
 def HoistAllocas : Pass<"cir-hoist-allocas"> {
   let summary = "Hoist allocas to the entry of the function";
   let description = [{

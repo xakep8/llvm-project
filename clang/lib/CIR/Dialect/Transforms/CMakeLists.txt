@@ -3,6 +3,7 @@ add_subdirectory(TargetLowering)
 add_clang_library(MLIRCIRTransforms
   CallConvLoweringPass.cpp
   CIRCanonicalize.cpp
+  CIRCheckReachableThrows.cpp
   CIRFoldEmptyBranches.cpp
   CIRSimplify.cpp
   CIRTransformUtils.cpp

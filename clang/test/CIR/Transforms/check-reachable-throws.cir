@@ -1,0 +1,194 @@
+// RUN: cir-opt %s -split-input-file -cir-check-reachable-throws -verify-diagnostics
+// RUN: cir-opt %s -split-input-file -cir-flatten-cfg -cir-check-reachable-throws -verify-diagnostics
+
+module {
+  cir.func @kernel() cc(amdgpu_kernel) {
+    cir.call @first() : () -> ()
+    cir.return
+  }
+
+  cir.func @first() {
+    cir.call @second() : () -> ()
+    cir.return
+  }
+
+  cir.func @second() {
+    cir.call @first() : () -> ()
+    // expected-error @below {{throw is reachable from an AMDGPU kernel}}
+    cir.throw
+    cir.unreachable
+  }
+
+  cir.func @unreachable() {
+    cir.throw
+    cir.unreachable
+  }
+}
+
+// -----
+
+module {
+  cir.func @alias_target() {
+    // expected-error @below {{throw is reachable from an AMDGPU kernel}}
+    cir.throw
+    cir.unreachable
+  }
+
+  cir.func @first_alias() alias(@alias_target)
+  cir.func @alias() alias(@first_alias)
+
+  cir.func @kernel() cc(amdgpu_kernel) {
+    cir.call @alias() : () -> ()
+    cir.return
+  }
+}
+
+// -----
+
+module {
+  cir.func @pointer_target() {
+    // expected-error @below {{throw is reachable from an AMDGPU kernel}}
+    cir.throw
+    cir.unreachable
+  }
+
+  cir.func @kernel() cc(amdgpu_kernel) {
+    %slot = cir.alloca "pointer" align(8) : !cir.ptr<!cir.ptr<!cir.func<()>>, target_address_space(5)>
+    %generic_slot = cir.cast address_space %slot : !cir.ptr<!cir.ptr<!cir.func<()>>, target_address_space(5)> -> !cir.ptr<!cir.ptr<!cir.func<()>>>
+    %target = cir.get_global @pointer_target : !cir.ptr<!cir.func<()>>
+    cir.store %target, %slot : !cir.ptr<!cir.func<()>>, !cir.ptr<!cir.ptr<!cir.func<()>>, target_address_space(5)>
+    %loaded = cir.load %generic_slot : !cir.ptr<!cir.ptr<!cir.func<()>>>, !cir.ptr<!cir.func<()>>
+    cir.call %loaded() : (!cir.ptr<!cir.func<()>>) -> ()
+    cir.return
+  }
+}
+
+// -----
+
+module {
+  cir.func @unrelated_throw() {
+    cir.throw
+    cir.unreachable
+  }
+
+  cir.func @safe_target() {
+    cir.return
+  }
+
+  cir.func @takes_unrelated_address() {
+    %unused = cir.get_global @unrelated_throw : !cir.ptr<!cir.func<()>>
+    cir.return
+  }
+
+  cir.func @kernel() cc(amdgpu_kernel) {
+    %slot = cir.alloca "pointer" align(8) : !cir.ptr<!cir.ptr<!cir.func<()>>>
+    %target = cir.get_global @safe_target : !cir.ptr<!cir.func<()>>
+    cir.store %target, %slot : !cir.ptr<!cir.func<()>>, !cir.ptr<!cir.ptr<!cir.func<()>>>
+    %loaded = cir.load %slot : !cir.ptr<!cir.ptr<!cir.func<()>>>, !cir.ptr<!cir.func<()>>
+    cir.call %loaded() : (!cir.ptr<!cir.func<()>>) -> ()
+    cir.return
+  }
+}
+
+// -----
+
+module {
+  cir.func @selected_target() {
+    // expected-error @below {{throw is reachable from an AMDGPU kernel}}
+    cir.throw
+    cir.unreachable
+  }
+
+  cir.func @safe_target() {
+    cir.return
+  }
+
+  cir.func @kernel(%choose: !cir.bool) cc(amdgpu_kernel) {
+    %target = cir.get_global @selected_target : !cir.ptr<!cir.func<()>>
+    %raw = cir.cast bitcast %target : !cir.ptr<!cir.func<()>> -> !cir.ptr<!cir.void>
+    %cast_target = cir.cast bitcast %raw : !cir.ptr<!cir.void> -> !cir.ptr<!cir.func<()>>
+    %safe = cir.get_global @safe_target : !cir.ptr<!cir.func<()>>
+    %selected = cir.select if %choose then %cast_target else %safe : (!cir.bool, !cir.ptr<!cir.func<()>>, !cir.ptr<!cir.func<()>>) -> !cir.ptr<!cir.func<()>>
+    cir.call %selected() : (!cir.ptr<!cir.func<()>>) -> ()
+    cir.return
+  }
+}
+
+// -----
+
+!rec_Base = !cir.struct<"Base" {data !cir.vptr}>
+
+module {
+  cir.global constant internal @virtual_slot = #cir.global_view<@virtual_target> : !cir.ptr<!cir.func<(!cir.ptr<!rec_Base>)>>
+
+  cir.func @virtual_target(%arg0: !cir.ptr<!rec_Base>) {
+    // expected-error @below {{throw is reachable from an AMDGPU kernel}}
+    cir.throw
+    cir.unreachable
+  }
+
+  cir.func @kernel(%arg0: !cir.ptr<!rec_Base>) cc(amdgpu_kernel) {
+    %vptr_addr = cir.vtable.get_vptr %arg0 : !cir.ptr<!rec_Base> -> !cir.ptr<!cir.vptr>
+    %vptr = cir.load %vptr_addr : !cir.ptr<!cir.vptr>, !cir.vptr
+    %target = cir.vtable.get_virtual_fn %vptr[0] : !cir.vptr -> !cir.ptr<!cir.func<(!cir.ptr<!rec_Base>)>>
+    cir.call %target(%arg0) : (!cir.ptr<!cir.func<(!cir.ptr<!rec_Base>)>>, !cir.ptr<!rec_Base>) -> ()
+    cir.return
+  }
+}
+
+// -----
+
+!s32i = !cir.int<s, 32>
+
+module {
+  cir.global constant internal @wrong_type_slot = #cir.global_view<@wrong_type_target> : !cir.ptr<!cir.func<(!s32i)>>
+
+  cir.func @wrong_type_target(%arg0: !s32i) {
+    cir.throw
+    cir.unreachable
+  }
+
+  cir.func @kernel(%target: !cir.ptr<!cir.func<()>>) cc(amdgpu_kernel) {
+    cir.call %target() : (!cir.ptr<!cir.func<()>>) -> ()
+    cir.return
+  }
+}
+
+// -----
+
+module {
+  cir.func @kernel() cc(amdgpu_kernel) {
+    // expected-error @below {{throw is reachable from an AMDGPU kernel}}
+    cir.try_throw ^bb1, ^bb2
+  ^bb1:
+    cir.unreachable
+  ^bb2:
+    cir.unreachable
+  }
+}
+
+// -----
+
+module {
+  cir.global constant internal @possible_target_slot = #cir.global_view<@possible_target> : !cir.ptr<!cir.func<()>>
+
+  cir.func @possible_target() {
+    // expected-error @below {{throw is reachable from an AMDGPU kernel}}
+    cir.throw
+    cir.unreachable
+  }
+
+  cir.func @kernel(%target: !cir.ptr<!cir.func<()>>) cc(amdgpu_kernel) {
+    cir.call %target() : (!cir.ptr<!cir.func<()>>) -> ()
+    cir.return
+  }
+}
+
+// -----
+
+module {
+  cir.func @unreachable_throw() {
+    cir.throw
+    cir.unreachable
+  }
+}
